@@ -1,0 +1,350 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+\usepackage{xcolor}
+
+% --- inline numbers, set from results/metrics.json (5-seed matched-accuracy run) ---
+% these are refreshed by analyze.py output; keep in sync with table_main.tex
+\newcommand{\matchAcc}{0.848}
+\newcommand{\sizeZero}{1.48}
+\newcommand{\sizeMid}{1.71}
+\newcommand{\sizeHi}{1.85}
+\newcommand{\sizePct}{25\%}
+\newcommand{\sizeMidPct}{15\%}
+\newcommand{\covZero}{0.941}
+\newcommand{\covHi}{0.958}
+\newcommand{\eceZero}{0.031}
+\newcommand{\eceMid}{0.035}
+\newcommand{\eceHi}{0.090}
+\newcommand{\sscvMidPct}{15\%}
+\newcommand{\rhoSize}{0.94}
+\newcommand{\pSize}{10^{-6}}
+\newcommand{\rhoSscvRaps}{0.76}
+\newcommand{\pSscvRaps}{0.001}
+\newcommand{\rhoSscvAps}{0.43}
+
+\begin{document}
+
+\title{Label Smoothing Trades Away Conformal Set Efficiency\\ at Matched Accuracy}
+
+\author{\IEEEauthorblockN{Krishna Harish}
+\IEEEauthorblockA{Independent Researcher\\
+Houston, TX, USA\\
+krishnaharish2009@gmail.com}}
+
+\maketitle
+
+\begin{abstract}
+Label smoothing is a near-default regularizer for image classifiers, and it is
+known to shrink top-label calibration error. It is also known, from recent work on
+calibration and conformal prediction, that smoothing enlarges the prediction sets
+produced by adaptive split-conformal methods. That prior evidence, however, varies the
+regularizer together with the model's accuracy and reports only average set size, so it
+cannot say whether the conformal cost is an effect of smoothing itself or merely of the
+accuracy it sheds, and it is silent on \emph{conditional} coverage. We isolate label
+smoothing at \emph{matched top-1 accuracy} and measure the axis prior work skips:
+size-stratified coverage. Across smoothing strengths $\varepsilon\in\{0,0.05,0.1\}$ on
+CIFAR-10, holding accuracy fixed at ${\sim}\matchAcc$, mean APS/RAPS set size still
+inflates by ${\sim}\sizePct$ (Spearman $\rho{=}\rhoSize$, $p{<}\pSize$), marginal
+coverage drifts conservative, and size-stratified coverage violation rises above the
+unsmoothed baseline (monotone and significant for RAPS; positive but not significant for
+APS), with every stratum deviation in the conservative, over-covering direction: an
+adaptivity and efficiency loss rather than an under-coverage failure. The cost is decoupled
+from top-label calibration: at $\varepsilon{=}0.05$,
+expected calibration error does not improve (it is marginally higher) yet sets inflate
+${\sim}\sizeMidPct$ and size-stratified coverage violation worsens ${\sim}\sscvMidPct$. Top-label ECE is thus a
+poor proxy for the quality of conformal sets built on the same model. We attribute the
+effect to label smoothing flattening the softmax toward near-ties, which forces adaptive
+score rules to absorb extra classes. A researcher who adds smoothing for calibration and
+then wraps the model in conformal prediction pays a set-size tax that calibration numbers
+do not reveal.
+\end{abstract}
+
+\begin{IEEEkeywords}
+conformal prediction, label smoothing, calibration, conditional coverage, uncertainty quantification
+\end{IEEEkeywords}
+
+\section{Introduction}
+Label smoothing \cite{szegedy2016,muller2019} replaces one-hot targets with a mixture of
+the hard label and the uniform distribution, and is standard practice for training image
+classifiers. Its best-known side effect is improved top-label calibration: the maximum
+softmax probability tracks accuracy more closely, lowering expected calibration error
+(ECE) \cite{muller2019}. A separate line of work equips the same classifiers with
+\emph{conformal prediction} \cite{vovk2005,angelopoulos2021gentle}, which turns a trained
+model into a set-valued predictor with a finite-sample marginal coverage guarantee.
+Adaptive variants, APS \cite{romano2020} and RAPS \cite{angelopoulos2021raps}, aim for
+small, input-adaptive sets whose coverage holds not just on average but within strata of
+the input space.
+
+These two practices are routinely combined: a practitioner smooths for calibration and
+then conformalizes for guarantees. Recent studies report that this combination is not
+free. Xi et al.\ \cite{xi2024} include label smoothing among six calibration interventions
+and observe that it inflates adaptive-conformal set size substantially (APS average size
+rising from $4.91$ to $11.9$ at $\alpha{=}0.1$ on ImageNet); a short empirical note
+\cite{lee2025} corroborates that smoothing-based calibration keeps marginal coverage while
+enlarging sets. \textbf{The direction, that label smoothing enlarges conformal sets, is
+therefore already established, and we do not claim it as new.}
+
+What that evidence leaves open is precisely what matters for deciding whether to smooth.
+First, prior comparisons vary the regularizer and the model's accuracy at once, so an
+observed set-size increase could simply reflect a less accurate model producing larger
+sets, independent of smoothing. Second, they report only average set size, never
+\emph{conditional} coverage, the property adaptive conformal methods exist to protect.
+This paper closes both gaps with a deliberately narrow, controlled measurement:
+
+\begin{itemize}
+\item We \textbf{isolate label smoothing at matched top-1 accuracy}. By logging per-epoch
+test probabilities and comparing runs at a common accuracy target, we remove accuracy as a
+confound and ask whether the conformal cost is attributable to smoothing itself. It is:
+mean set size still grows by ${\sim}\sizePct$ across $\varepsilon\in\{0,0.05,0.1\}$
+(Fig.~\ref{fig:trend}, Table~\ref{tab:main}).
+\item We \textbf{measure size-stratified coverage} (SSCV) \cite{angelopoulos2021raps} as a
+function of $\varepsilon$. SSCV grows with smoothing (monotone and significant for RAPS,
+positive but not significant for APS), and every stratum deviation lies in the conservative
+direction: smoothing erodes the adaptivity these methods are designed for, over-covering
+easy strata rather than under-covering hard ones (Fig.~\ref{fig:strata}).
+\item We show the conformal harm is \textbf{decoupled from top-label calibration}. At
+$\varepsilon{=}0.05$, ECE is essentially unchanged from the unsmoothed model, yet sets
+inflate ${\sim}\sizeMidPct$ and SSCV worsens ${\sim}\sscvMidPct$; at $\varepsilon{=}0.1$
+ECE is actually worse. Reading a calibration number does not tell you what smoothing did to
+the conformal sets.
+\end{itemize}
+
+We give a mechanistic reading (Section~\ref{sec:mech}): smoothing compresses the softmax
+toward near-ties \cite{muller2019}, and adaptive score rules respond to a flatter tail by
+admitting extra classes into the set. The result is a practical caution. Smoothing for
+calibration and conformalizing for guarantees pull in opposite directions on set
+efficiency, and the standard calibration diagnostic hides the trade.
+
+\section{Background and Related Work}
+
+\subsection{Split conformal prediction and adaptivity}
+Given a trained classifier and a held-out calibration set, split conformal prediction
+\cite{vovk2005,angelopoulos2021gentle} computes a nonconformity score for each calibration
+point, takes the $\lceil(n{+}1)(1{-}\alpha)\rceil/n$ empirical quantile $\hat q$, and forms
+the test-time set of all labels scoring below $\hat q$. This yields marginal coverage
+$\Pr(Y\in \mathcal{C}(X))\ge 1-\alpha$ regardless of the model, which is why the
+coverage-maintained property we observe is a guarantee rather than a finding. APS
+\cite{romano2020} scores the true label by the cumulative softmax mass up to and including
+it, producing input-adaptive sets; RAPS \cite{angelopoulos2021raps} adds a rank penalty to
+curb the heavy tail. Both target \emph{conditional} coverage, and
+\cite{angelopoulos2021raps} introduces size-stratified coverage as the diagnostic:
+partition test points by prediction-set size and check coverage within each stratum. The
+size-stratified coverage violation (SSCV), the largest deviation of any well-populated
+stratum from $1-\alpha$, is our adaptivity metric.
+
+\subsection{Label smoothing and calibration}
+Label smoothing \cite{szegedy2016} trains against soft targets. M\"uller et al.\
+\cite{muller2019} show it improves top-label calibration and, importantly for us, that it
+collapses the logits of non-target classes toward a tight cluster, erasing relative
+structure in the tail of the softmax. This logit collapse is the mechanism we invoke for
+the conformal effect.
+
+\subsection{Where this paper sits}
+The connection between calibration interventions and conformal sets is active. Xi et al.\
+\cite{xi2024} survey calibration methods, label smoothing among them, and report inflated
+adaptive-conformal set sizes; \cite{lee2025} reports the same directionally. A parallel
+strand studies temperature scaling and conformal conditional coverage: Dabah and Tirer
+\cite{dabah2025temp} find temperature scaling can \emph{improve} conditional coverage of
+adaptive conformal predictors, moving the coverage direction \emph{opposite} to what we
+find for smoothing. We differ from all of these in three deliberate ways: we vary label
+smoothing alone rather than a basket of methods, we hold top-1 accuracy fixed so the set
+inflation cannot be blamed on lost accuracy, and we report size-stratified conditional
+coverage rather than only average size. The contribution is a controlled, mechanistic
+measurement of an already-known direction, not the discovery of the direction.
+
+\section{Experimental Setup}
+
+\subsection{Models and data}
+We train a compact convolutional network (three conv blocks, batch norm, global average
+pool, ${\sim}0.4$M parameters) on CIFAR-10 with clean labels, using SGD with a one-cycle
+schedule for 30 epochs on a 20k-image training subset. We vary the label-smoothing
+strength $\varepsilon\in\{0,0.05,0.1\}$ in the cross-entropy loss and train five random
+seeds per level. A larger setting $\varepsilon{=}0.2$ was training-unstable in this compact
+model and is excluded; we report the range over which accuracy is controllable. After each
+epoch we log full softmax probabilities on the 10k-image test set, which lets us select a
+common accuracy checkpoint across smoothing levels post hoc.
+
+\subsection{Matched-accuracy protocol}
+The confound we must remove is accuracy: a smoothed model that is simply worse would
+produce larger conformal sets for reasons unrelated to smoothing. We therefore fix a target
+accuracy equal to the highest accuracy reachable by \emph{every} run minus a small margin
+($0.843$ here), and for each run take the earliest epoch that reaches it. Because epochs are
+discrete the runs slightly overshoot the target, landing at ${\sim}\matchAcc$
+(Table~\ref{tab:main}, ``Acc.'' column); all conformal metrics are computed at this
+matched-accuracy checkpoint. The matched checkpoints also land at nearly the same training
+stage in every arm (epoch $26.4{\pm}0.5$, $26.0{\pm}0.7$, and $25.6{\pm}1.5$ of 30 for
+$\varepsilon{=}0, 0.05, 0.1$; Table~\ref{tab:main}), so the comparison does not conflate
+smoothing with a different amount of training. The residual accuracy spread is $0.3$ percentage points, with
+the unsmoothed run marginally the most accurate ($0.850$ vs.\ $0.847$). Since a more accurate
+model tends to yield smaller sets, this residual could in principle push in the same
+direction as the smoothing effect; but $0.3$ points of accuracy cannot plausibly account for
+a ${\sim}\sizePct$ change in set size, and the trend is monotone and strong in $\varepsilon$,
+so accuracy is not a viable alternative explanation.
+
+\subsection{Conformal evaluation and metrics}
+At each checkpoint we run split-conformal APS and RAPS at $\alpha{=}0.1$ (target coverage
+$0.9$), averaging over ten random calibration/test splits with $5000$ calibration points.
+RAPS uses regularization $\lambda{=}0.01$, $k_{\mathrm{reg}}{=}5$. At CIFAR-10 set sizes
+(well under two classes on average) this default penalty almost never binds, so RAPS
+marginal coverage and mean set size coincide with APS to within $0.01$ throughout;
+Table~\ref{tab:main} therefore reports coverage and size once (APS values) and separates
+the methods only on SSCV, where they measurably differ. As a robustness check,
+Sec.~\ref{sec:adaptivity} repeats RAPS with a deliberately binding penalty
+($\lambda{=}0.1$, $k_{\mathrm{reg}}{=}2$).
+We report top-label ECE (15 equal-width bins), marginal coverage, mean set size, and SSCV
+computed over strata with at least 20 points. All estimators are standard and implemented
+from scratch; code and logged probabilities accompany the paper. We summarize each metric
+as mean $\pm$ standard deviation over the five seeds and test monotone trends with the
+Spearman rank correlation between $\varepsilon$ and the seed-level metric values.
+
+\section{Results}
+
+\begin{table*}[t]
+\centering
+\caption{Conformal metrics at matched top-1 accuracy (${\sim}\matchAcc$), mean $\pm$ std
+over five seeds, $\alpha{=}0.1$. ``Epoch'' is the matched-accuracy checkpoint (of 30).
+Coverage and set size are shown for APS; RAPS at the default penalty ($\lambda{=}0.01$,
+$k_{\mathrm{reg}}{=}5$) coincides to within $0.01$ (Sec.~III-C). Set size rises with
+smoothing at fixed accuracy; SSCV rises (significantly for RAPS); ECE does not improve.}
+\label{tab:main}
+\input{table_main.tex}
+\end{table*}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{../figures/fig_trend.png}
+\caption{Mean prediction-set size (left) and size-stratified coverage violation (right)
+versus label-smoothing $\varepsilon$, at matched accuracy. Series are distinguished by line
+type and marker (solid/circle: APS; dashed/square: RAPS); error bars are $\pm$ one standard
+deviation over five seeds. Set size inflates monotonically; SSCV grows with $\varepsilon$.}
+\label{fig:trend}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.82\linewidth]{../figures/fig_strata.png}
+\caption{Coverage within each prediction-set-size stratum (APS), unsmoothed versus
+$\varepsilon{=}0.1$, at matched accuracy. The dotted line is the nominal $1-\alpha=0.9$.
+Smoothing spreads mass into larger, more conservative strata, the signature of degraded
+conditional coverage.}
+\label{fig:strata}
+\end{figure}
+
+\subsection{Set size inflates at matched accuracy}
+Table~\ref{tab:main} and Fig.~\ref{fig:trend} (left) give the headline. With top-1 accuracy
+pinned at ${\sim}\matchAcc$, mean APS set size grows from ${\sim}\sizeZero$ at
+$\varepsilon{=}0$ to ${\sim}\sizeHi$ at $\varepsilon{=}0.1$, an increase of about
+\sizePct{}; RAPS tracks it almost exactly. The trend is monotone and strong across seeds
+(Spearman $\rho{\approx}\rhoSize$, $p{<}\pSize$). Because accuracy is matched, this is a
+label-smoothing effect, not a by-product of a weaker model, which the accuracy-varying prior
+comparisons could not establish.
+
+\subsection{Coverage drifts conservative}
+Marginal coverage stays at or above the nominal $0.9$ throughout, as the split-conformal
+guarantee requires, but it drifts \emph{upward} with smoothing, from ${\sim}\covZero$ to
+${\sim}\covHi$ (Table~\ref{tab:main}). Over-coverage is not free: it is bought with the
+larger sets above. Smoothing makes the predictor hedge.
+
+\subsection{Adaptivity degrades, in the conservative direction}
+\label{sec:adaptivity}
+The property adaptive conformal methods are built to protect is conditional coverage, and
+here the evidence is more nuanced than for set size. SSCV rises with $\varepsilon$
+(Fig.~\ref{fig:trend}, right): for RAPS the increase is monotone and significant across
+seeds (Spearman $\rho{\approx}\rhoSscvRaps$, $p{\approx}\pSscvRaps$), while for APS both
+smoothed levels exceed the unsmoothed baseline but the pooled trend is not significant
+($\rho{\approx}\rhoSscvAps$, $p{\approx}0.11$). Because the default RAPS penalty nearly
+coincides with APS (Sec.~III-C), we repeat RAPS with a deliberately binding penalty
+($\lambda{=}0.1$, $k_{\mathrm{reg}}{=}2$): the two methods then separate (mean set size
+$1.38$ vs.\ $1.48$ at $\varepsilon{=}0$) and the degradation is amplified rather than
+removed, with SSCV growing from $0.084$ through $0.130$ to $0.133$ across $\varepsilon$
+($\rho{=}0.72$, $p{=}0.003$). The adaptivity effect is therefore not an artifact of an
+inert regularizer. Fig.~\ref{fig:strata} locates the effect at the stratum level: smoothing
+shifts probability mass into larger set-size strata whose coverage sits further
+\emph{above} nominal. Notably, every populated stratum covers at or above $1-\alpha$: the
+degradation is uniformly conservative over-coverage, a loss of adaptivity and
+informativeness rather than an under-coverage failure. The sets are not just bigger; their
+coverage is less uniform across strata, with the slack concentrated where sets are already
+large.
+
+\subsection{The harm is decoupled from calibration}
+The practical trap is in Table~\ref{tab:main}'s ECE column. Label smoothing does not buy a
+calibration win here that would offset the conformal cost: at $\varepsilon{=}0.05$, ECE does
+not improve (it is marginally higher, ${\sim}\eceMid$ vs.\ ${\sim}\eceZero$) yet set size has already
+inflated ${\sim}\sizeMidPct$ and SSCV has worsened ${\sim}\sscvMidPct$; at
+$\varepsilon{=}0.1$, ECE is worse (${\sim}\eceHi$). Whatever a top-label calibration number
+reports, it does not track what smoothing did to the conformal sets built on the same
+logits. A practitioner monitoring ECE alone would see no warning of the set-size tax.
+
+\section{Why smoothing enlarges adaptive sets}
+\label{sec:mech}
+The mechanism follows from how label smoothing reshapes logits and how adaptive scores read
+them. Smoothing penalizes large logit gaps, collapsing the non-target logits toward a tight
+cluster \cite{muller2019}; the softmax tail flattens toward near-ties. APS scores the true
+label by cumulative softmax mass up to its rank, so a flatter tail means more classes must
+be accumulated before the quantile threshold is crossed, and the calibrated $\hat q$ admits
+more classes into each set. RAPS's rank penalty dampens but does not remove this, since the
+penalty is tuned once and cannot distinguish a genuinely uncertain input from a
+smoothing-flattened one. The stratum-coverage spread widens because the flattening is not uniform
+across inputs: inputs the model already finds hard flatten most, pushing them into large,
+over-covered strata while confident inputs stay tight, widening the spread of per-stratum
+coverage that SSCV captures. Matched accuracy is what makes this attributable to smoothing:
+the ranking of classes (hence top-1 accuracy) is largely preserved while the \emph{spacing}
+of the tail, which is all APS/RAPS depend on, is compressed.
+
+\section{Limitations}
+This is a deliberately narrow study. It uses one dataset (CIFAR-10), one compact
+architecture, and three smoothing levels over the range where accuracy is controllable;
+$\varepsilon{=}0.2$ destabilized training and is excluded, so we do not characterize very
+strong smoothing. Five seeds give stable estimates for set size and coverage but the SSCV
+trend is noisier: monotone and significant only for RAPS (for APS the pooled trend is
+positive but not significant, $\rho{\approx}\rhoSscvAps$, $p{\approx}0.11$), though the
+binding-penalty RAPS variant of Sec.~\ref{sec:adaptivity} amplifies rather than removes it.
+Accuracy is matched only to within $0.3$ percentage points, the unsmoothed run being
+marginally most accurate; this residual is far smaller than the effect we report but is not
+exactly zero. The mechanism argument is supported by the stratum-level shift in
+Fig.~\ref{fig:strata} but is not a formal claim. We expect the direction to transfer to
+larger models and datasets, where prior accuracy-uncontrolled reports \cite{xi2024,lee2025}
+already show the same sign, but confirming the matched-accuracy and conditional-coverage
+findings at scale is future work.
+
+\section{Conclusion}
+Label smoothing and conformal prediction are often used together, one for calibration, the
+other for guarantees, and they conflict. Holding top-1 accuracy fixed to remove the obvious
+confound, we find that smoothing still inflates adaptive-conformal set size (${\sim}\sizePct$
+across $\varepsilon\in\{0,0.05,0.1\}$), pushes marginal coverage conservative, and raises
+size-stratified coverage violation, with the deviations in the conservative, over-covering
+direction, while top-label ECE gives no reliable warning of any of it. The direction was
+known from accuracy-uncontrolled surveys; the controlled, adaptivity-aware
+view is what a practitioner needs to decide whether to smooth before
+conformalizing. If prediction sets are the product, the calibration reflex of reaching for
+label smoothing should be re-examined.
+
+\begin{thebibliography}{00}
+\bibitem{szegedy2016} C. Szegedy, V. Vanhoucke, S. Ioffe, J. Shlens, and Z. Wojna,
+``Rethinking the Inception architecture for computer vision,'' in \emph{CVPR}, 2016.
+\bibitem{muller2019} R. M\"uller, S. Kornblith, and G. Hinton, ``When does label smoothing
+help?'' in \emph{NeurIPS}, 2019. arXiv:1906.02629.
+\bibitem{vovk2005} V. Vovk, A. Gammerman, and G. Shafer, \emph{Algorithmic Learning in a
+Random World}. Springer, 2005.
+\bibitem{angelopoulos2021gentle} A. N. Angelopoulos and S. Bates, ``A gentle introduction
+to conformal prediction and distribution-free uncertainty quantification,'' arXiv:2107.07511,
+2021.
+\bibitem{romano2020} Y. Romano, M. Sesia, and E. Cand\`es, ``Classification with valid and
+adaptive coverage,'' in \emph{NeurIPS}, 2020. arXiv:2006.02544.
+\bibitem{angelopoulos2021raps} A. N. Angelopoulos, S. Bates, M. Jordan, and J. Malik,
+``Uncertainty sets for image classifiers using conformal prediction,'' in \emph{ICLR}, 2021.
+arXiv:2009.14193.
+\bibitem{xi2024} H. Xi, J. Huang, K. Liu, L. Feng, and H. Wei, ``Does confidence calibration
+improve conformal prediction?'' arXiv:2402.04344, 2024.
+\bibitem{dabah2025temp} L. Dabah and T. Tirer, ``On temperature scaling and conformal
+prediction of deep classifiers,'' in \emph{ICML}, 2025. arXiv:2402.05806.
+\bibitem{lee2025} R. Lee, ``Effects of calibration on neural network conformal prediction
+accuracy,'' \emph{National High School Journal of Science}, 2025.
+\end{thebibliography}
+
+\end{document}
